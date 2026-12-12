@@ -5,6 +5,8 @@ class AnalyzeRequest(BaseModel):
     # Preserve leading/trailing whitespace so character offsets match the frontend string.
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=6000)
+    use_ai: bool = False
+    ai_consent: bool = False
 
     @field_validator("text")
     @classmethod

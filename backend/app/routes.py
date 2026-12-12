@@ -40,20 +40,41 @@ def _enforce_rate_limit(request: Request) -> None:
         )
     bucket.append(now)
 
+def _ai_settings():
+    provider = os.getenv("AI_PROVIDER", "groq").strip().lower() or "groq"
+    enabled = os.getenv("AI_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+    configured = bool(os.getenv("GROQ_API_KEY", "").strip()) if provider == "groq" else False
+    available = enabled and configured
+    zdr = os.getenv("AI_ZDR_CONFIRMED", "false").strip().lower() in ("1", "true", "yes", "on")
+    if provider == "groq":
+        notice = ("AI help sends a masked copy of your text from the BriefReady server to Groq, an outside company, so it can suggest extra items. "
+                  "Emails, phone numbers and links are replaced before sending. BriefReady does not store your text. ")
+        notice += ("Groq is configured for zero data retention. " if zdr else
+                   "Groq says inference data is not retained by default, but inputs and outputs may be temporarily logged for reliability or abuse investigations for up to 30 days. ")
+        notice += "Do not use AI help for confidential requests. Every AI suggestion is checked against your original text, and anything not found there is dropped."
+    else:
+        notice = "AI help is currently unavailable."
+    return provider, available, notice, zdr
+
 @router.get("/health")
 def api_health():
-    configured = bool(os.getenv("GROQ_API_KEY", "").strip())
+    provider, available, notice, zdr = _ai_settings()
     return {
         "status": "ok",
         "service": "briefready-api",
-        "llm_configured": configured,
-        "provider": "groq" if configured else "rules",
+        "llm_configured": available,
+        "provider": provider,
+        "ai_available": available,
+        "ai_notice": notice,
+        "zdr_confirmed": zdr,
+        "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile") if provider == "groq" else os.getenv("AI_MODEL", "rules"),
     }
 
 @router.post("/analyse", response_model=AnalyzeResponse)
 async def analyse(payload: AnalyzeRequest, request: Request) -> AnalyzeResponse:
     _enforce_rate_limit(request)
-    if os.getenv("GROQ_API_KEY", "").strip():
+    provider, ai_available, _, _ = _ai_settings()
+    if payload.use_ai and payload.ai_consent and ai_available and provider == "groq":
         try:
             result = await analyze_with_groq(payload.text)
             notice = "AI-assisted analysis. Verify every finding and quoted passage before relying on it."
@@ -77,5 +98,5 @@ async def analyse(payload: AnalyzeRequest, request: Request) -> AnalyzeResponse:
     return AnalyzeResponse(
         items=analyze_text(payload.text),
         engine="rules-v1",
-        notice="GROQ_API_KEY is not configured. Showing rules-only analysis.",
+        notice="AI help was not requested or is unavailable. Showing rules-only analysis.",
     )

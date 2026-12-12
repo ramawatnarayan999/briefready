@@ -1,0 +1,34 @@
+import { chromium } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+const out='/home/nr/briefready-frontend/screenshots/after-ai';
+await mkdir(out,{recursive:true});
+const text='Need a website. '+ 'more context and project requirements '.repeat(25);
+const rules={id:'r1',status:'confirmed',topic:'Deliverable',quote:'Need',start:0,end:4,note:'Client asks for a website.',qkey:'deliverable',priority:'High',source:'rules'};
+const ai={id:'a1',status:'unclear',topic:'Design direction',quote:'website',start:7,end:14,note:'Clarify the design direction.',qkey:'design',priority:'Medium',source:'ai'};
+for (const theme of ['light','dark']) for (const width of [1280,390]) {
+  const b=await chromium.launch({headless:true});
+  const p=await b.newPage({viewport:{width,height:900}});
+  await p.route('**/health',r=>r.fulfill({json:{status:'ok',provider:'groq',model:'llama-3.3-70b-versatile',llm_configured:true,ai_available:true,zdr_confirmed:false,ai_notice:'AI help sends a masked copy of your text from the BriefReady server to Groq, an outside company, so it can suggest extra items. Emails, phone numbers and links are replaced before sending. BriefReady does not store your text. Groq says inference data is not retained by default, but inputs and outputs may be temporarily logged for reliability or abuse investigations for up to 30 days. Do not use AI help for confidential requests. Every AI suggestion is checked against your original text, and anything not found there is dropped.'}}));
+  await p.route('**/analyse',async r=>{const body=r.request().postDataJSON();const on=body.use_ai===true&&body.ai_consent===true;await r.fulfill({json:{engine:on?'groq':'rules-v1',notice:on?'AI-assisted analysis.':'Rules-only analysis.',items:on?[rules,ai]:[rules]}})});
+  await p.goto('http://127.0.0.1:4174');
+  if(theme==='dark') await p.getByRole('button',{name:'Switch to dark mode'}).click();
+  const prefix=theme+'-'+width;
+  await p.screenshot({path:out+'/'+prefix+'-empty.png',fullPage:true});
+  await p.getByRole('switch',{name:'AI help'}).click();
+  await p.waitForSelector('.ai-consent');
+  await p.screenshot({path:out+'/'+prefix+'-consent-open.png',fullPage:true});
+  await p.getByLabel('I understand, and I want AI help for this request').check();
+  await p.getByRole('button',{name:'Turn on AI help'}).click();
+  await p.locator('#request').fill(text);
+  await p.getByRole('button',{name:/analyse request/i}).click();
+  await p.getByText('Analysed with AI help').waitFor();
+  await p.screenshot({path:out+'/'+prefix+'-ai-on-results.png'});
+  await p.getByRole('switch',{name:'AI help'}).click();
+  await p.waitForTimeout(300);
+  await p.screenshot({path:out+'/'+prefix+'-ai-off-remove-line.png'});
+  await p.locator('#review').scrollIntoViewIfNeeded();
+  await p.waitForTimeout(300);
+  await p.screenshot({path:out+'/'+prefix+'-floating-drafts.png',fullPage:false});
+  await b.close();
+}
+console.log('captured', (await (await import('node:fs/promises')).readdir(out)).length, 'screenshots in', out);

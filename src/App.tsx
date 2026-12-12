@@ -1,11 +1,14 @@
-import { Component, useEffect, useReducer, useRef, useState } from 'react';
+import { Component, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ErrorInfo, ReactNode, RefObject } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { Toaster, toast } from 'sonner';
-import { Copy } from 'lucide-react';
+import { Copy, FileText } from 'lucide-react';
 import { analyseRequest } from './lib/api';
+import { analyse } from './lib/analyser';
+import { emptyStateExample } from './lib/example';
 import { buildBrief, buildChecklist, buildQuestions } from './lib/drafts';
 import { normalizeRequest } from './lib/normalize';
+import { getPrivacyNotice } from './lib/privacy';
 import { validateItems } from './lib/validate';
 import type { Item } from './lib/schema';
 import './App.css';
@@ -28,11 +31,13 @@ type State = {
   clipped: boolean;
   edited: string[];
   runId: number;
+  engine: string;
 };
 
 type Action =
   | { type: 'text'; value: string; clipped: boolean }
-  | { type: 'run'; items: Item[]; notice: string }
+  | { type: 'run'; items: Item[]; notice: string; engine: string; text: string }
+  | { type: 'removeAi' }
   | { type: 'reject'; id: string }
   | { type: 'restore'; id: string }
   | { type: 'note'; id: string; value: string }
@@ -61,6 +66,7 @@ const initial: State = {
   clipped: false,
   edited: [],
   runId: 0,
+  engine: 'rules-v1',
 };
 
 function rebuildBriefIfUnedited(state: State, items: Item[], reject: string[]): string {
@@ -74,11 +80,11 @@ function reducer(state: State, action: Action): State {
     case 'text':
       return { ...state, text: action.value, clipped: action.clipped, error: '' };
     case 'run': {
-      const valid = validateItems(action.items, state.text);
+      const valid = validateItems(action.items, action.text);
       return {
         ...state,
         items: action.items,
-        analyzedText: state.text,
+        analyzedText: action.text,
         reject: [],
         checked: [],
         edited: [],
@@ -89,7 +95,13 @@ function reducer(state: State, action: Action): State {
         error: '',
         active: '',
         runId: state.runId + 1,
+        engine: action.engine,
       };
+    }
+    case 'removeAi': {
+      const items = state.items.filter(item => item.source !== 'ai');
+      const reject = state.reject.filter(id => items.some(item => item.id === id));
+      return { ...state, items, reject, brief: buildBrief(validateItems(items.filter(item => !reject.includes(item.id)), state.analyzedText)), briefEdited: false };
     }
     case 'reject': {
       const reject = [...state.reject, action.id];
@@ -158,8 +170,34 @@ export default function App() {
   const [state, dispatch] = useReducer(reducer, initial);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState('');
+  const [aiOn, setAiOn] = useState(false);
+  const [showAiPanel, setShowAiPanel] = useState(false);
+  const [draftsVisible, setDraftsVisible] = useState(false);
+  const [draftsSafe, setDraftsSafe] = useState(false);
+  const [fieldFocused, setFieldFocused] = useState(false);
+  const aiSwitchRef = useRef<HTMLButtonElement>(null);
+  const aiPanelRef = useRef<HTMLDivElement>(null);
   const apiUrl = import.meta.env.VITE_API_URL || '';
   const apiConfigured = Boolean(apiUrl);
+  const [apiHealth, setApiHealth] = useState<{ provider: string; llm_configured: boolean; ai_available: boolean; ai_notice: string; zdr_confirmed: boolean; model?: string } | null>(null);
+  const exampleText = emptyStateExample;
+  const exampleItems = useMemo(() => analyse(exampleText), []);
+  useEffect(() => {
+    if (!apiConfigured) { setApiHealth(null); return; }
+    const controller = new AbortController();
+    fetch(apiUrl.replace(/\/$/, '') + '/health', { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('Health unavailable'); return response.json(); })
+      .then(data => setApiHealth({ provider: String(data.provider || 'server'), llm_configured: Boolean(data.llm_configured), ai_available: Boolean(data.ai_available), ai_notice: String(data.ai_notice || ''), zdr_confirmed: Boolean(data.zdr_confirmed), model: String(data.model || '') }))
+      .catch(() => setApiHealth(null));
+    return () => controller.abort();
+  }, [apiConfigured, apiUrl]);
+  const privacyNotice = getPrivacyNotice(apiConfigured, apiHealth, aiOn);
+  const privacyDetail = !apiConfigured
+    ? 'Local mode keeps your request in this browser and makes no network requests.'
+    : apiHealth?.ai_available && aiOn
+      ? 'AI help is on for this request. Review the external-provider notice before enabling it.'
+      : 'Server mode sends request text to the BriefReady API for rules-based analysis; it is not sent automatically to your client.';
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try { return localStorage.getItem('briefready-theme') === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
   });
@@ -192,11 +230,17 @@ export default function App() {
     if (!state.text.trim() || busy) return;
     setBusy(true);
     try {
+      performance.clearMarks('briefready-analysis-start');
+      performance.clearMarks('briefready-analysis-end');
+      performance.clearMeasures('briefready-analysis');
+      performance.mark('briefready-analysis-start');
       const normalized = normalizeRequest(state.text);
       if (normalized.text !== state.text) dispatch({ type: 'text', value: normalized.text, clipped: normalized.clipped });
-      const result = await analyseRequest(normalized.text);
-      dispatch({ type: 'run', items: result.items, notice: result.notice });
-      window.setTimeout(() => document.getElementById('review')?.scrollIntoView?.({ behavior: 'auto' }), 50);
+      const result = await analyseRequest(normalized.text, aiOn, aiOn);
+      performance.mark('briefready-analysis-end');
+      performance.measure('briefready-analysis', 'briefready-analysis-start', 'briefready-analysis-end');
+      dispatch({ type: 'run', items: result.items, notice: result.notice, engine: result.engine, text: normalized.text });
+      window.setTimeout(() => document.getElementById('review')?.scrollIntoView?.({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 50);
     } catch {
       dispatch({ type: 'error', value: 'Analysis failed. Your text is unchanged.' });
     } finally {
@@ -204,7 +248,12 @@ export default function App() {
     }
   }
 
-  function copy(value: string) {
+  function copy(value: string, key = 'copy') {
+    const success = () => {
+      setCopied(key);
+      toast.success('Copied');
+      window.setTimeout(() => setCopied(current => current === key ? '' : current), 1600);
+    };
     const fallback = () => {
       const element = document.createElement('textarea');
       element.value = value;
@@ -212,31 +261,60 @@ export default function App() {
       element.select();
       document.execCommand('copy');
       element.remove();
-      toast.success('Copied');
+      success();
     };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(value).then(() => toast.success('Copied')).catch(fallback);
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(value).then(success).catch(fallback);
     else fallback();
   }
+
+  useEffect(() => {
+    const updateFocus = (event: FocusEvent) => setFieldFocused(Boolean((event.target as HTMLElement | null)?.matches?.('textarea,input,[contenteditable="true"]')));
+    const clearFocus = () => setFieldFocused(Boolean(document.activeElement?.matches?.('textarea,input,[contenteditable="true"]')));
+    document.addEventListener('focusin', updateFocus);
+    document.addEventListener('focusout', clearFocus);
+    return () => { document.removeEventListener('focusin', updateFocus); document.removeEventListener('focusout', clearFocus); };
+  }, []);
+
+  useEffect(() => {
+    if (!draftsVisible) { setDraftsSafe(true); return; }
+    const checkOverlap = () => {
+      const floating = document.querySelector('.floating-drafts');
+      if (!floating) return;
+      const a = floating.getBoundingClientRect();
+      const collision = Array.from(document.querySelectorAll('.submitrow .primary, .ai-control, .localnote, .note, .sample, .ai-results-line, .live-evidence')).some(node => {
+        const b = node.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < window.innerHeight && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      });
+      floating.classList.toggle('collision-hidden', collision);
+      setDraftsSafe(!collision);
+    };
+    checkOverlap();
+    window.addEventListener('scroll', checkOverlap, { passive: true });
+    window.addEventListener('resize', checkOverlap);
+    return () => { window.removeEventListener('scroll', checkOverlap); window.removeEventListener('resize', checkOverlap); };
+  }, [draftsVisible, fieldFocused, state.runId, state.items.length]);
+
+  useEffect(() => {
+    const target = document.getElementById('drafts');
+    if (!target || !state.done || !current || typeof IntersectionObserver === 'undefined') { setDraftsVisible(false); return; }
+    const observer = new IntersectionObserver(entries => setDraftsVisible(!(entries[0]?.isIntersecting && entries[0].intersectionRatio >= 0.15)), { threshold: [0, 0.15] });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [state.done, current, state.runId]);
 
   return (
     <ErrorBoundary request={state.text}>
       <a className="skip" href="#request">Skip to request</a>
-      <Header theme={theme} onToggle={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} apiConfigured={apiConfigured} />
+      <Header theme={theme} onToggle={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} />
       <main>
         <section className="hero">
           <div className="hero-copy">
-            <p className="eyebrow">Project clarity · 01</p>
-            <h1>What did the client<br className="hero-break" /> actually <em>ask for?</em></h1>
-            <p className="lead">Turn a loose project message into a brief you can build from. Separate what’s said, what’s vague, and what still needs asking.</p>
+            <h1>What did the client actually ask for?</h1>
+            <p className="lead">Paste a project request. See what is confirmed, what is unclear and what is missing.</p>
           </div>
-          <aside className="principle" aria-label="The principle">
-            <div className="principle-top"><span>The principle</span><span className="principle-shield" aria-hidden="true">◈</span></div>
-            <p>An assumption never becomes a confirmed requirement.</p>
-            <small>Evidence first. Scope second.</small>
-          </aside>
         </section>
 
-        <RequestInput state={state} dispatch={dispatch} inputRef={inputRef} busy={busy} run={run} apiUrl={apiUrl} />
+        <RequestInput state={state} dispatch={dispatch} inputRef={inputRef} busy={busy} run={run} privacyNotice={privacyNotice} exampleText={exampleText} exampleItems={exampleItems} aiOn={aiOn} setAiOn={setAiOn} apiHealth={apiHealth} showAiPanel={showAiPanel} setShowAiPanel={setShowAiPanel} aiSwitchRef={aiSwitchRef} aiPanelRef={aiPanelRef} setFieldFocused={setFieldFocused} />
 
         {state.done && !current && (
           <p className="stale" role="status">Out of date. Your request changed after analysis. Analyse it again to refresh the evidence and drafts.</p>
@@ -258,6 +336,7 @@ export default function App() {
                 </div>
                 <div>
                   <Summary counts={counts} />
+                  <span className="engine-badge">{state.engine === 'groq' ? 'Analysed with AI help' : 'Analysed with rules only'}</span>
                   <p className="evidence-status" role="status">
                     {invalidItems.length
                       ? invalidItems.length + ' quotes not found. Items marked “Quote not found” are excluded from drafts.'
@@ -265,6 +344,7 @@ export default function App() {
                   </p>
                 </div>
               </div>
+              {state.items.some(item => item.source === 'ai') && <div className="ai-results-line"><span>These results include AI suggestions.</span><button className="copybtn" onClick={() => dispatch({ type: 'removeAi' })}>Remove AI suggestions</button></div>}
               {state.notice && <p className="notice" role="status">{state.notice}</p>}
               {warningText(state.text, state.clipped) && <p className="warning" role="status">{warningText(state.text, state.clipped)}</p>}
               {!validItems.some(item => item.status !== 'missing') && (
@@ -296,6 +376,7 @@ export default function App() {
               state={invalidItems.length && !state.briefEdited ? { ...state, brief: buildBrief(validItems) } : state}
               dispatch={dispatch}
               copy={copy}
+              copied={copied}
               items={validItems}
             />
           </>
@@ -303,19 +384,18 @@ export default function App() {
 
         <section className="bottominfo">
           <div id="how">
-            <h2>How it works</h2>
+            <h2>How this works</h2>
             <p>Evidence first: review every finding before sharing. Confirmed and unclear findings quote the client’s exact words; missing topics never invent quotes.</p>
           </div>
           <div id="privacy">
-            <h2>Privacy</h2>
+            <h2>Your data</h2>
             <p>
-              {apiConfigured
-                ? `This build sends submitted text to ${apiUrl}, where an external AI provider may process it. Do not paste confidential client material without permission.`
-                : 'This test version runs in the browser and sends nothing unless a backend endpoint is configured.'}
+              {privacyDetail}
             </p>
           </div>
         </section>
       </main>
+      {state.done && current && <button className={'floating-drafts' + (draftsVisible ? ' visible' : '') + (fieldFocused ? ' field-focused' : '') + (!draftsSafe ? ' collision-hidden' : '')} aria-label="Go to drafts" onClick={() => { setDraftsVisible(false); const target=document.getElementById('drafts'); target?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}); window.setTimeout(() => document.querySelector<HTMLElement>('#drafts [role=tab][aria-selected="true"]')?.focus({preventScroll:true}), 0); }}><FileText aria-hidden="true"/><span>Drafts</span></button>}
       <Toaster position="bottom-center" />
     </ErrorBoundary>
   );
@@ -341,86 +421,108 @@ function ManualChecklist() {
 }
 
 function RequestInput({
-  state, dispatch, inputRef, busy, run, apiUrl,
+  state, dispatch, inputRef, busy, run, privacyNotice, exampleText, exampleItems, aiOn, setAiOn, apiHealth, showAiPanel, setShowAiPanel, aiSwitchRef, aiPanelRef, setFieldFocused,
 }: {
   state: State;
   dispatch: (action: Action) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   busy: boolean;
   run: () => void;
-  apiUrl: string;
+  privacyNotice: string;
+  exampleText: string;
+  exampleItems: Item[];
+  aiOn: boolean; setAiOn: (value: boolean) => void;
+  apiHealth: { provider: string; ai_available: boolean; ai_notice: string } | null;
+  showAiPanel: boolean; setShowAiPanel: (value: boolean) => void;
+  aiSwitchRef: RefObject<HTMLButtonElement | null>; aiPanelRef: RefObject<HTMLDivElement | null>;
+  setFieldFocused: (value: boolean) => void;
 }) {
   return (
     <section className="inputsheet">
-      <div className="request-card">
-        <div className="request-heading">
-          <span className="request-step">01</span>
-          <div>
-            <h2>The client’s request</h2>
-            <p>Paste the original message. Keep their words intact.</p>
-          </div>
-          <span className="request-count">{state.text.length.toLocaleString()} / 6,000</span>
+      <div className="request-heading">
+        <div>
+          <label id="request-label-title" className="request-title" htmlFor="request">Client request</label>
+          <p>Paste the message as you received it. Keep the client’s words.</p>
         </div>
-        <div className="paperinput">
-          <label className="request-label" htmlFor="request">Original project message</label>
-          <textarea
-            aria-label="Client request"
-            id="request"
-            ref={inputRef}
-            value={state.text}
-            onChange={event => {
-              const result = normalizeRequest(event.target.value);
-              dispatch({ type: 'text', value: result.text, clipped: result.clipped });
-            }}
-            onKeyDown={event => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault();
-                void run();
-              }
-            }}
-            placeholder="Paste an email, chat message or project brief…"
-          />
-        </div>
-
-        <div className="samplebar">
-          <span>Try an example</span>
-          {samples.map((sample, index) => (
-            <button
-              className="sample"
-              key={index}
-              onClick={() => {
-                dispatch({ type: 'text', value: sample, clipped: false });
-                inputRef.current?.focus();
-              }}
-            >
-              {['Clothing shop', 'One-line request', 'Gym booking'][index]}
-            </button>
-          ))}
-          <span className="keyhint">Ctrl / ⌘ + Enter</span>
-        </div>
-
-        <div className="submitrow">
-          <button className="btn primary" disabled={!state.text.trim() || busy} onClick={() => void run()}>
-            {busy ? 'Analysing…' : state.done ? 'Analyse again' : 'Analyse request'}
-          </button>
-          <button className="btn quiet" onClick={() => dispatch({ type: 'clear' })}>Clear</button>
-          <span className="localnote">
-            {apiUrl
-              ? `Configured API mode (${apiUrl}). Submitted text is sent to this endpoint for analysis.`
-              : 'This test version runs in your browser. Nothing you paste is sent anywhere.'}
-          </span>
-        </div>
-
-        {!state.done && (
-          <div className="empty-sample" aria-label="Example of marked-up findings">
-            <p>We need a <mark className="confirmed">modern website</mark> for our shop, with <mark className="unclear">some extra features</mark>.</p>
-            <div>
-              <article className="note confirmed"><div className="notetop"><strong>Confirmed</strong></div><blockquote>“modern website”</blockquote></article>
-              <article className="note unclear"><div className="notetop"><strong>Unclear</strong></div><blockquote>“some extra features”</blockquote></article>
-            </div>
-          </div>
-        )}
+        <span className={'request-count ' + (state.text.length > 5700 ? 'near-limit' : '')} aria-live="polite">{state.text.length.toLocaleString()} / 6,000</span>
       </div>
+      <div className="paperinput">
+        <textarea
+          id="request"
+          ref={inputRef}
+          onFocus={() => setFieldFocused(true)} onBlur={() => setFieldFocused(false)}
+          value={state.text}
+          onChange={event => {
+            const result = normalizeRequest(event.target.value);
+            dispatch({ type: 'text', value: result.text, clipped: result.clipped });
+          }}
+          onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+              event.preventDefault();
+              void run();
+            }
+          }}
+          placeholder="Paste an email, chat message or project brief"
+        />
+      </div>
+      <div className="samplebar">
+        <span>Try an example</span>
+        {samples.map((sample, index) => (
+          <button className="sample" key={index} onClick={() => {
+            dispatch({ type: 'text', value: sample, clipped: false });
+            inputRef.current?.focus();
+          }}>{['Clothing shop', 'One-line request', 'Gym booking'][index]}</button>
+        ))}
+        <span className="keyhint">Ctrl or ⌘ plus Enter</span>
+      </div>
+      <div className="ai-control">
+        <label htmlFor="ai-help-switch">AI help</label>
+        <button ref={aiSwitchRef} id="ai-help-switch" type="button" role="switch" aria-checked={aiOn} disabled={!apiHealth?.ai_available} className="ai-switch" onClick={() => {
+          if (aiOn) { setAiOn(false); return; }
+          setShowAiPanel(true);
+          window.setTimeout(() => aiPanelRef.current?.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus(), 0);
+        }}><span /></button>
+        <span className="ai-state">{aiOn ? 'On' : 'Off'}</span>
+        {!apiHealth?.ai_available && <span className="ai-helptext">AI help is not available right now</span>}
+        {aiOn && <button className="ai-privacy-link" onClick={() => { setShowAiPanel(true); window.setTimeout(() => aiPanelRef.current?.focus(), 0); }}>What is sent?</button>}
+      </div>
+      {showAiPanel && (
+        <div className="ai-consent" ref={aiPanelRef} tabIndex={-1} aria-label="AI help privacy notice">
+          <p>{apiHealth?.ai_notice || 'AI help is not available right now.'}</p>
+          {!aiOn && <label><input type="checkbox" /> I understand, and I want AI help for this request</label>}
+          <div className="ai-consent-actions">
+            {aiOn
+              ? <button className="btn quiet" onClick={() => { setAiOn(false); setShowAiPanel(false); window.setTimeout(() => aiSwitchRef.current?.focus(), 0); }}>Turn off AI help</button>
+              : <button className="btn primary" onClick={() => {
+                  const checked = aiPanelRef.current?.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked;
+                  if (!checked) { toast.error('Please confirm before turning on AI help.'); return; }
+                  setAiOn(true); setShowAiPanel(false); window.setTimeout(() => aiSwitchRef.current?.focus(), 0);
+                }}>Turn on AI help</button>}
+            <button className="btn quiet" onClick={() => { setShowAiPanel(false); window.setTimeout(() => aiSwitchRef.current?.focus(), 0); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      <div className="submitrow">
+        <button className="btn primary" disabled={!state.text.trim() || busy} onClick={() => void run()}>
+          {busy ? 'Analysing…' : state.done ? 'Analyse again' : 'Analyse request'}
+        </button>
+        <button className="btn quiet" onClick={() => dispatch({ type: 'clear' })}>Clear</button>
+        <span className="localnote" role="status">{privacyNotice}</span>
+      </div>
+      {!state.done && (
+        <div className="empty-sample" aria-label="Example generated by the BriefReady analyser" data-testid="analyser-example" data-example-text={exampleText}>
+          <p>{render(exampleText, exampleItems, '', () => {})}</p>
+          <div>
+            {exampleItems.map(item => (
+              <article className={'note ' + item.status} key={item.id} data-testid="example-item" data-status={item.status} data-quote={item.quote || ''} data-topic={item.topic}>
+                <div className="notetop"><strong>{item.status[0].toUpperCase() + item.status.slice(1)}</strong><span>{item.topic}</span></div>
+                {item.quote && <blockquote>“{item.quote}”</blockquote>}
+                <p>{item.note}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -448,6 +550,7 @@ function DocumentPane({
   onAdd: (item: Item) => void;
 }) {
   const [selection, setSelection] = useState<{ quote: string; start: number; end: number } | null>(null);
+  const activeItem = items.find(item => item.id === active);
 
   function capture() {
     const activeSelection = window.getSelection();
@@ -492,6 +595,7 @@ function DocumentPane({
 
   return (
     <section className="sourcepane">
+      <p className="live-evidence" aria-live="polite">{activeItem?.quote ? `Evidence selected: “${activeItem.quote}”` : 'Select a highlighted phrase to inspect its linked finding.'}</p>
       <details className="originaldetails" open>
         <summary className="panehead">Original project message <span>Exact client wording</span></summary>
         <div className="sourcecontent" onMouseUp={capture} onKeyUp={capture}>{render(text, items, active, focus)}</div>
@@ -654,7 +758,7 @@ function Note({
         />
       )}
       <div className="provenance">
-        {item.addedByUser ? 'You added this' : 'Found by: ' + (item.source || 'local rules')}
+        {item.addedByUser ? 'You added this' : 'Found by: ' + (item.source === 'ai' ? 'AI help' : item.source || 'local rules')}
         {edited && <span> Edited by you</span>}
       </div>
       <div className="notebottom">
@@ -693,11 +797,12 @@ function EditableSpan({ initialText, onCommit }: { initialText: string; onCommit
 }
 
 function DraftTabs({
-  state, dispatch, copy, items,
+  state, dispatch, copy, copied, items,
 }: {
   state: State;
   dispatch: (action: Action) => void;
-  copy: (text: string) => void;
+  copy: (text: string, key?: string) => void;
+  copied: string;
   items: Item[];
 }) {
   const checklist = buildChecklist(items);
@@ -715,7 +820,11 @@ function DraftTabs({
 
   const checklistKey = (item: string, index: number) => `${state.runId}-${index}-${item}`;
   const allMarkdown = [
+    '# BriefReady review',
+    '',
+    '## Project brief',
     state.brief,
+    '',
     '## Checklist',
     '### Confirmed',
     ...checklist.confirmed.map((item, index) => '- [' + (state.checked.includes(item) ? 'x' : ' ') + '] ' + (editedChecklist[checklistKey(item, index)] ?? item)),
@@ -749,8 +858,9 @@ function DraftTabs({
           <p>Editable documents. Nothing is sent to your client.</p>
         </div>
       </div>
+      <pre className="print-all">{allMarkdown}</pre>
       <div className="export-tools">
-        <button className="copybtn" onClick={() => copy(allMarkdown)}><Copy size={14} /> Copy all</button>
+        <button className="copybtn" onClick={() => copy(allMarkdown, 'all')}>{copied === 'all' ? '✓ Copied' : <><Copy size={14} /> Copy all</>}</button>
         <button className="copybtn" onClick={downloadAll}>Download .md</button>
         <button className="copybtn" onClick={() => window.print()}>Print / Save PDF</button>
       </div>
@@ -767,7 +877,7 @@ function DraftTabs({
               {state.briefEdited && (
                 <button className="copybtn" onClick={() => dispatch({ type: 'syncBrief', items })}>Reset brief to findings</button>
               )}
-              <button className="copybtn" onClick={() => copy(state.brief)}><Copy size={14} /> Copy brief</button>
+              <button className="copybtn" onClick={() => copy(state.brief, 'brief')}>{copied === 'brief' ? '✓ Copied' : <><Copy size={14} /> Copy brief</>}</button>
             </div>
           </div>
           <textarea
@@ -786,9 +896,9 @@ function DraftTabs({
               onClick={() => copy([
                 ...checklist.confirmed.map((item, index) => '[' + (state.checked.includes(item) ? 'x' : ' ') + '] ' + (editedChecklist[checklistKey(item, index)] ?? item)),
                 ...checklist.pending.map(item => '[ ] ' + item),
-              ].join('\n'))}
+              ].join('\n'), 'checklist')}
             >
-              <Copy size={14} /> Copy checklist
+              {copied === 'checklist' ? '✓ Copied' : <><Copy size={14} /> Copy checklist</>}
             </button>
           </div>
           <h3>Confirmed scope</h3>
@@ -824,10 +934,11 @@ function DraftTabs({
               onClick={() => copy(
                 messageMode
                   ? message
-                  : questions.map((question, index) => (index + 1) + '. [' + question.priority + '] ' + (editedQuestions[question.topic] ?? question.question)).join('\n')
+                  : questions.map((question, index) => (index + 1) + '. [' + question.priority + '] ' + (editedQuestions[question.topic] ?? question.question)).join('\n'),
+                'questions'
               )}
             >
-              <Copy size={14} /> Copy questions
+              {copied === 'questions' ? '✓ Copied' : <><Copy size={14} /> Copy questions</>}
             </button>
           </div>
           <label className="message-switch">

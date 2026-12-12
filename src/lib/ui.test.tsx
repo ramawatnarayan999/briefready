@@ -53,3 +53,16 @@ it('renders a visible error alert when analysis unexpectedly fails', async () =>
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Analysis failed. Your text is unchanged.'));
   spy.mockRestore();
 });
+
+it('shows the manual recovery checklist after an analysis failure and preserves the request', async () => {
+  const spy = vi.spyOn(api, 'analyseRequest').mockRejectedValueOnce(new Error('offline'));
+  render(<App />);
+  const request = screen.getByLabelText('Client request');
+  await userEvent.type(request, 'A short request that must remain unchanged.');
+  await userEvent.click(screen.getByRole('button', { name: /analyse request/i }));
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect((request as HTMLTextAreaElement).value).toBe('A short request that must remain unchanged.');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(8);
+  expect(screen.getByText(/Use this manual checklist/)).toBeTruthy();
+  spy.mockRestore();
+});

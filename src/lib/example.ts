@@ -1,0 +1,1 @@
+export const emptyStateExample = 'Need a modern 5 pages website for my gym with online booking, member login and payments. Budget 15000 rs, delivery before 20 December. I will provide logo and photos.';

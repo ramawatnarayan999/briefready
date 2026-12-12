@@ -77,6 +77,15 @@ Note: At the time of that inventory, `briefready-frontend` had not yet added `LI
 
 ## AI assistance & runtime AI disclosure
 
-- **Development assistance:** AI coding assistants (OpenAI ChatGPT and Gemini) assisted with code generation, architecture/security review, remediation, documentation, and test scaffolding.
+- **Development assistance:** AI coding assistants (OpenAI ChatGPT) assisted with code generation, architecture/security review, remediation, documentation, and test scaffolding.
 - **Local runtime:** The frontend analyser is local, deterministic, rules-based code; it makes no AI or network calls when `VITE_API_URL` is unset.
-- **Optional backend AI runtime:** When `VITE_API_URL` is configured and the FastAPI backend has `GROQ_API_KEY` set, submitted request text is sent to Groq's chat completions API. Every returned finding is independently validated against the source text before display.
+- **Optional backend AI runtime:** AI help is off by default and is sent only when a user opens the notice, checks the consent box and confirms for that request. The FastAPI backend requires `use_ai=true`, `ai_consent=true`, `AI_ENABLED=true` and a server-side `GROQ_API_KEY`. Emails, phone numbers and links are masked before Groq receives the brief; returned quotes are mapped back to and verified against the original text.
+
+
+## Request handling and privacy notice
+
+- With `VITE_API_URL` unset, the local rules analyser runs in the browser. The request is not sent to a server or third-party service; the selected theme is the only value persisted by the frontend.
+- With `VITE_API_URL` configured and AI help off, request text is sent only to the BriefReady API for rules-based analysis. AI help is never inferred from the presence of an API key.
+- If the user explicitly opts in and the backend settings and key allow it, a masked request copy is sent to Groq. BriefReady routes do not persist submitted request text. Groq's Your Data documentation says inference data is not retained by default, but inputs and outputs may be temporarily logged for reliability troubleshooting or suspected-abuse investigations for up to 30 days; ZDR in Data Controls disables that exception. Groq's general Privacy Policy says Customer Data processed for Cloud Services is governed separately by the Services Agreement and Data Processing Addendum, so this disclosure relies on the specific GroqCloud Your Data page rather than implying the general policy promises no retention. Do not send confidential briefs.
+- API credentials must remain in backend environment variables. `VITE_*` values are public build-time configuration and must never contain secrets.
+- No email, client notification or other outbound message is sent automatically by BriefReady.

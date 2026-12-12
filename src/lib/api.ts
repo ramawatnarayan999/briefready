@@ -4,7 +4,7 @@ import { validateItems } from './validate';
 
 const API_TIMEOUT_MS = 25000;
 
-export async function analyseRequest(text: string): Promise<{ items: ReturnType<typeof analyse>; notice: string }> {
+export async function analyseRequest(text: string, useAi = false, aiConsent = false): Promise<{ items: ReturnType<typeof analyse>; notice: string; engine: string }> {
   const url = import.meta.env.VITE_API_URL;
   if (url) {
     const controller = new AbortController();
@@ -13,7 +13,7 @@ export async function analyseRequest(text: string): Promise<{ items: ReturnType<
       const response = await fetch(url.replace(/\/$/, '') + '/analyse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, use_ai: Boolean(useAi && aiConsent), ai_consent: Boolean(useAi && aiConsent) }),
         signal: controller.signal,
       });
       if (!response.ok) throw new Error('API status ' + response.status);
@@ -42,17 +42,19 @@ export async function analyseRequest(text: string): Promise<{ items: ReturnType<
         return {
           items: analyse(text),
           notice: [dropNotice, 'The server response was unusable. Showing local rules-only analysis instead.'].filter(Boolean).join(' '),
+          engine: 'local-rules',
         };
       }
       return {
-        items: valid.map(item => ({ ...item, source: item.source || 'server' })),
+        items: valid.map(item => ({ ...item, source: (item.source?.trim().toLowerCase() === 'groq llm' || item.source?.trim().toLowerCase() === 'ai') ? 'ai' : item.source || 'server' })),
         notice: [serverNotice, dropNotice].filter(Boolean).join(' '),
+        engine: data && typeof data === 'object' && 'engine' in data ? String((data as { engine: unknown }).engine) : 'rules-v1',
       };
     } catch {
-      return { items: analyse(text), notice: 'The server response was unusable. Showing local rules-only analysis instead.' };
+      return { items: analyse(text), notice: 'The server response was unusable. Showing local rules-only analysis instead.', engine: 'local-rules' };
     } finally {
       globalThis.clearTimeout(timer);
     }
   }
-  return { items: analyse(text), notice: '' };
+  return { items: analyse(text), notice: '', engine: 'local-rules' };
 }

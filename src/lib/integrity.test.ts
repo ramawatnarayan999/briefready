@@ -191,6 +191,6 @@ it('preserves backend source and notice when provided and rejects non-integer of
     json: async () => ({ items: [valid], engine: 'groq', notice: 'AI-assisted analysis.' }),
   }));
   const result = await analyseRequest('Build a website.');
-  expect(result.items[0].source).toBe('Groq LLM');
+  expect(result.items[0].source).toBe('ai');
   expect(result.notice).toBe('AI-assisted analysis.');
 });

@@ -157,9 +157,27 @@ bash -n prepare_github.sh
 - **Frontend API E2E (`npm run e2e:api`):** **3/3 passed** (valid server response, forged evidence drop + fallback, offline fallback).
 - **Backend pytest (`cd backend && .venv/bin/pytest -v`):** **12/12 passed** in 0.65s (covers health, UTF-16 emoji offsets, leading-whitespace offsets, Fixture C parity, negation guard, 413 body limit, 429 rate limit, negative-offset rejection, mocked Groq success/drop notice, and mocked Groq fallback).
 
-## 8. Remaining blockers before public deployment
+## 8. Latest design refresh and event-brief verification (2026-12-12)
+
+- The interface now follows the supplied soft-minimal tokens: `#F5F8F7` light page, `#FFFFFF` sheets, `#0B1217` dark page, deep readable text, semantic green/amber/rose status colours, and restrained shadows.
+- Removed the eyebrow, principle card, header pills, outer request card, `01` number and serif-accent headline styling. The request field now has one label, helper text, a paper margin rule and clear enabled/disabled actions.
+- The empty-state example lives in `src/lib/example.ts` and is rendered from the production `analyse()` function. Regression tests prove that `modern` is Unclear and `website` is Confirmed.
+- Added `/health`-based privacy disclosure, copied-state labels/toasts, smooth result scroll, reduced-motion support, the segmented tab indicator and staged result/panel reveals. Analyser rules, validator, API contract, quote/offset rules, theme persistence, skip link and existing keyboard behaviour were preserved.
+- New project evidence: `ARCHITECTURE.md`, `CONTRIBUTIONS.md`, `TESTING.md`, `USER_FEEDBACK.md`, `docs/COMPLIANCE.md`, `docs/design-guideline.md`, and `docs/design-story.md`. `USER_FEEDBACK.md` is a blank template; no feedback was invented.
+- Build passed. Unit tests: 72/72. Frontend E2E: 49/49 in the final one-worker run. API E2E: 3/3. Backend pytest: 15/15 (one upstream Starlette/httpx deprecation warning).
+- P1–P11 and G1–G10 are mapped in `docs/COMPLIANCE.md`. The gates cover 14px minimum visible text, computed contrast, radii, banned labels, 44px targets, motion/reduced-motion, CLS ≤0.05, 6,000-character analysis under 150ms, no horizontal overflow, console/axe and sample parity.
+- Screenshots: 40 Chromium and 40 Firefox captures under `screenshots/after/` (light/dark × 1280/768/390/320 × empty/results/brief/checklist/questions). The pre-refresh `screenshots/before/` folder contains 15 reference images.
+- Local frontend: `http://localhost:5173/` (Vite PID 58971). Local backend: `http://localhost:8000/` (Uvicorn PID 58669). Both returned HTTP 200. `/health` reported `llm_configured=true`, provider `groq`. LAN address at the time of this run: `192.168.12.132`.
+- Visual review completed in three passes: (1) remove decorative extras and simplify hierarchy; (2) correct contrast, target sizes and form surfaces; (3) verify sample/analyser parity, tab motion and 1280/768/390/320 light/dark captures. Scores: hierarchy 9/10 (clear request→evidence→draft sequence); typography/readability 9/10 (17px body, 15px support, two bundled families); colour/contrast 9/10 (G2 thresholds and axe pass); spacing 8/10 (airy, but the complete sample still creates a long page); polish/motion 8/10 (restrained, reduced-motion safe).
+- One explicit specification conflict: C15 asks 10px radii for note action buttons, while G3 says no button may be below 12px. The implementation follows the measurable G3 gate; tab buttons remain 10px as specifically requested.
+
+## 9. Remaining blockers before public deployment
 
 1. Rotate `GROQ_API_KEY` if previously exposed, create initial Git commit, add GitHub remote, push `main`, configure Pages source = GitHub Actions, deploy `backend/`, and wire `VITE_API_URL` + `BRIEFREADY_CORS_ORIGINS`.
 
 ---
 End of current handoff.
+
+## 10. Concurrent API/AI-consent workstream — review required
+
+A concurrent edit appeared after the design pass and changed the backend/API contract (`use_ai`, `ai_consent`, AI health/response fields, and Groq masking/consent handling). This conflicts with the event brief's explicit instruction not to change the API contract. The changes were left intact rather than silently discarded. The running local backend reports `ai_available=true` and the frontend shows the Groq processing notice. The design baseline passed 72 unit / 49 frontend E2E / 3 API E2E / 15 backend tests, but the final full frontend E2E run after the concurrent edits was interrupted by overlapping preview/test processes. Review or revert the API-consent workstream before publishing; do not treat the current combined tree as fully revalidated.
