@@ -4,7 +4,7 @@ BriefReady turns one pasted client project request into a review that shows what
 
 Built by Narayan Ramawat, Team Pylons.
 
-Live demo: {{DEMO_URL}} &nbsp;|&nbsp; Source: {{REPO_URL}}
+&nbsp; Source: https://ramawatnarayan999.github.io/briefready
 
 ![BriefReady showing a request with highlighted quotes and review notes](docs/images/hero-light.png)
 
