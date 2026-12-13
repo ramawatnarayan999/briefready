@@ -47,7 +47,10 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; scroll-padding-bottom: 96px; }
+#main-content:focus { outline: none; }
+.field-error { color: var(--missing); margin: 8px 0; font-weight: 600; }
+.note:focus-within blockquote { outline: 3px solid var(--accent); outline-offset: 3px; }
 html, body {
   margin: 0;
   background: var(--page);
@@ -76,7 +79,7 @@ summary:focus-visible,
 }
 
 .skip { position: absolute; left: -10000px; top: 8px; min-height:44px; display:inline-flex; align-items:center; }
-.skip:focus { left: 12px; z-index: 9; background: var(--sheet); color: var(--ink); padding: 8px 12px; }
+.skip:focus, .skip:focus-visible { left: 12px; z-index: 9; background: var(--sheet); color: var(--ink); padding: 8px 12px; }
 
 header, main {
   width: min(72.5rem, calc(100% - 3rem));

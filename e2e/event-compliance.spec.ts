@@ -168,10 +168,10 @@ test('P10 safety copy, short/non-English warnings and manual recovery checklist 
 });
 
 test('P11 Round 2 supporting documents exist', async () => {
-  for (const file of ['README.md', 'ARCHITECTURE.md', 'DISCLOSURES.md', 'CONTRIBUTIONS.md', 'TESTING.md', 'USER_FEEDBACK.md']) {
+  for (const file of ['README.md', 'docs/architecture.md', 'docs/disclosures.md', 'docs/user-feedback.md', 'docs/flow-map.svg']) {
     expect(existsSync(file), `${file} should exist`).toBe(true);
   }
-  expect(existsSync('USER_FEEDBACK.md')).toBe(true);
+  expect(existsSync('docs/user-feedback.md')).toBe(true);
 });
 
 test('G4 removed marketing extras and prohibited labels', async ({ page }) => {

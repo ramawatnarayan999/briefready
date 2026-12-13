@@ -39,3 +39,26 @@ venv/
 .ruff_cache/
 playwright-report/
 test-results/
+
+# Generated test/build artifacts and local secrets
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+screenshots/
+test-results/
+playwright-report/
+
+# Private AI/developer context (keep public project docs and README files)
+/for_claude.md
+/skill.md
+/ARCHITECTURE.md
+/CONTRIBUTIONS.md
+/DISCLOSURES.md
+/TESTING.md
+/USER_FEEDBACK.md
+**/HANDOFF.md
+**/PROJECT_LOG.md
+**/*-context.md
+**/*-context.txt

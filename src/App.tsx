@@ -227,7 +227,14 @@ export default function App() {
   };
 
   async function run() {
-    if (!state.text.trim() || busy) return;
+    if (busy) return;
+    if (!state.text.trim()) {
+      dispatch({ type: 'error', value: 'Paste a client request first' });
+      inputRef.current?.setAttribute('aria-invalid', 'true');
+      inputRef.current?.focus();
+      return;
+    }
+    inputRef.current?.removeAttribute('aria-invalid');
     setBusy(true);
     try {
       performance.clearMarks('briefready-analysis-start');
@@ -240,7 +247,11 @@ export default function App() {
       performance.mark('briefready-analysis-end');
       performance.measure('briefready-analysis', 'briefready-analysis-start', 'briefready-analysis-end');
       dispatch({ type: 'run', items: result.items, notice: result.notice, engine: result.engine, text: normalized.text });
-      window.setTimeout(() => document.getElementById('review')?.scrollIntoView?.({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 50);
+      window.setTimeout(() => {
+        const heading = document.getElementById('review-heading');
+        document.getElementById('review')?.scrollIntoView?.({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        heading?.focus({ preventScroll: true });
+      }, 50);
     } catch {
       dispatch({ type: 'error', value: 'Analysis failed. Your text is unchanged.' });
     } finally {
@@ -266,6 +277,13 @@ export default function App() {
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(value).then(success).catch(fallback);
     else fallback();
   }
+
+  useEffect(() => {
+    if (!showAiPanel) return;
+    const onEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setShowAiPanel(false); window.setTimeout(() => aiSwitchRef.current?.focus(), 0); } };
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [showAiPanel]);
 
   useEffect(() => {
     const updateFocus = (event: FocusEvent) => setFieldFocused(Boolean((event.target as HTMLElement | null)?.matches?.('textarea,input,[contenteditable="true"]')));
@@ -304,9 +322,9 @@ export default function App() {
 
   return (
     <ErrorBoundary request={state.text}>
-      <a className="skip" href="#request">Skip to request</a>
+      <a className="skip" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus({ preventScroll: true }); }}>Skip to main content</a>
       <Header theme={theme} onToggle={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} />
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section className="hero">
           <div className="hero-copy">
             <h1>What did the client actually ask for?</h1>
@@ -331,7 +349,7 @@ export default function App() {
             <section id="review" className="results fadein">
               <div className="reviewtitle">
                 <div>
-                  <h2>Review the evidence</h2>
+                  <h2 id="review-heading" tabIndex={-1}>Review the evidence</h2>
                   <p>Confirmed and unclear findings must match the client’s exact words.</p>
                 </div>
                 <div>
@@ -344,7 +362,7 @@ export default function App() {
                   </p>
                 </div>
               </div>
-              {state.items.some(item => item.source === 'ai') && <div className="ai-results-line"><span>These results include AI suggestions.</span><button className="copybtn" onClick={() => dispatch({ type: 'removeAi' })}>Remove AI suggestions</button></div>}
+              {state.items.some(item => item.source === 'ai') && <div className="ai-results-line"><span>These results include AI suggestions.</span><button className="copybtn" onClick={() => { dispatch({ type: 'removeAi' }); window.setTimeout(() => document.querySelector<HTMLElement>('.summary')?.focus({ preventScroll: true }), 0); }}>Remove AI suggestions</button></div>}
               {state.notice && <p className="notice" role="status">{state.notice}</p>}
               {warningText(state.text, state.clipped) && <p className="warning" role="status">{warningText(state.text, state.clipped)}</p>}
               {!validItems.some(item => item.status !== 'missing') && (
@@ -444,7 +462,7 @@ function RequestInput({
           <label id="request-label-title" className="request-title" htmlFor="request">Client request</label>
           <p>Paste the message as you received it. Keep the client’s words.</p>
         </div>
-        <span className={'request-count ' + (state.text.length > 5700 ? 'near-limit' : '')} aria-live="polite">{state.text.length.toLocaleString()} / 6,000</span>
+        <span className={'request-count ' + (state.text.length > 5700 ? 'near-limit' : '')}>{state.text.length.toLocaleString()} / 6,000</span>
       </div>
       <div className="paperinput">
         <textarea
@@ -463,7 +481,10 @@ function RequestInput({
             }
           }}
           placeholder="Paste an email, chat message or project brief"
+          aria-describedby={state.error === 'Paste a client request first' ? 'request-error' : undefined}
+          aria-invalid={state.error === 'Paste a client request first' ? true : undefined}
         />
+        {state.error === 'Paste a client request first' && <p id="request-error" className="field-error" role="status">Paste a client request first</p>}
       </div>
       <div className="samplebar">
         <span>Try an example</span>
@@ -503,10 +524,10 @@ function RequestInput({
         </div>
       )}
       <div className="submitrow">
-        <button className="btn primary" disabled={!state.text.trim() || busy} onClick={() => void run()}>
+        <button className="btn primary" disabled={busy} onClick={() => void run()}>
           {busy ? 'Analysing…' : state.done ? 'Analyse again' : 'Analyse request'}
         </button>
-        <button className="btn quiet" onClick={() => dispatch({ type: 'clear' })}>Clear</button>
+        <button className="btn quiet" onClick={() => { dispatch({ type: 'clear' }); inputRef.current?.removeAttribute('aria-invalid'); inputRef.current?.focus(); }}>Clear</button>
         <span className="localnote" role="status">{privacyNotice}</span>
       </div>
       {!state.done && (
@@ -598,7 +619,7 @@ function DocumentPane({
       <p className="live-evidence" aria-live="polite">{activeItem?.quote ? `Evidence selected: “${activeItem.quote}”` : 'Select a highlighted phrase to inspect its linked finding.'}</p>
       <details className="originaldetails" open>
         <summary className="panehead">Original project message <span>Exact client wording</span></summary>
-        <div className="sourcecontent" onMouseUp={capture} onKeyUp={capture}>{render(text, items, active, focus)}</div>
+        <div className="sourcecontent" role="region" aria-label="Original request" tabIndex={0} onMouseUp={capture} onKeyUp={capture}>{render(text, items, active, focus)}</div>
         <div className="legend">
           <span><i className="confirmed" />Confirmed</span>
           <span><i className="unclear" />Unclear</span>
@@ -631,7 +652,7 @@ function render(text: string, items: Item[], active: string, focus: (id: string)
         id={'q-' + item.id}
         key={item.id}
         className={item.status + ' ' + (active === item.id ? 'active' : '')}
-        tabIndex={0}
+        tabIndex={-1}
         aria-label={item.status + ' evidence ' + item.topic}
         onMouseEnter={() => focus(item.id)}
         onFocus={() => focus(item.id)}
@@ -754,7 +775,12 @@ function Note({
             }
           }}
           onInput={event => setValue(event.currentTarget.textContent || '')}
+          onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); save(value); toast.success('Note saved'); }
+            if (event.key === 'Escape') { event.preventDefault(); setValue(item.note); if (editRef.current) editRef.current.textContent = item.note || 'Add note'; }
+          }}
           aria-label={'Editable note ' + item.topic}
+          aria-multiline="true"
         />
       )}
       <div className="provenance">
@@ -768,7 +794,7 @@ function Note({
         {item.quote && (
           <button
             aria-label={'Locate quote ' + item.topic}
-            onClick={() => document.getElementById('q-' + item.id)?.scrollIntoView?.({ block: 'center', behavior: 'auto' })}
+            onClick={() => { const quote = document.getElementById('q-' + item.id); quote?.scrollIntoView?.({ block: 'center', behavior: 'auto' }); quote?.focus({ preventScroll: true }); }}
           >
             Locate quote
           </button>
